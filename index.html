@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ShiftPay — зміни та зарплата</title>
+  <meta name="description" content="Особистий трекер робочих змін, обідів, понаднормових і зарплати. Працює офлайн.">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="color-scheme" content="dark">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="ShiftPay">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="./icons/icon-192.png" alt="" width="28" height="28">
+      <span>ShiftPay</span>
+    </div>
+    <nav class="topnav" aria-label="Розділи">
+      <a href="#tracker" data-tab="tracker">Трекер</a>
+      <a href="#calendar" data-tab="calendar">Календар</a>
+      <a href="#finance" data-tab="finance">Фінанси</a>
+      <a href="#settings" data-tab="settings">Налаштування</a>
+    </nav>
+    <button class="sync-pill" id="sync-pill" data-action="sync-now" title="Синхронізувати">
+      <span class="dot" id="sync-dot"></span><span id="sync-text">…</span>
+    </button>
+  </header>
+
+  <div class="update-banner" id="update-banner" hidden>
+    <span>Доступна нова версія застосунку</span>
+    <button class="btn small primary" id="update-btn">Оновити</button>
+  </div>
+
+  <main>
+    <section class="view" id="view-tracker" data-view="tracker"></section>
+    <section class="view" id="view-calendar" data-view="calendar" hidden></section>
+    <section class="view" id="view-finance" data-view="finance" hidden></section>
+    <section class="view" id="view-settings" data-view="settings" hidden></section>
+  </main>
+
+  <nav class="bottomnav" aria-label="Розділи">
+    <a href="#tracker" data-tab="tracker"><span class="ico">⏱</span><span>Трекер</span></a>
+    <a href="#calendar" data-tab="calendar"><span class="ico">📅</span><span>Календар</span></a>
+    <a href="#finance" data-tab="finance"><span class="ico">₴</span><span>Фінанси</span></a>
+    <a href="#settings" data-tab="settings"><span class="ico">⚙</span><span>Налаштування</span></a>
+  </nav>
+
+  <div class="modal" id="modal" hidden>
+    <div class="modal-backdrop" data-action="close-modal"></div>
+    <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <div class="toast" id="toast" hidden>
+    <span id="toast-text"></span>
+    <button id="toast-action" class="toast-btn" hidden></button>
+  </div>
+
+  <input type="file" id="import-file" accept="application/json,.json" hidden>
+
+  <noscript>Для роботи застосунку потрібен JavaScript.</noscript>
+  <script src="./app.js"></script>
+</body>
+</html>
