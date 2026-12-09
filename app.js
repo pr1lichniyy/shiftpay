@@ -8,7 +8,7 @@
  * так не накопичуються похибки float.
  */
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 const STORAGE_KEY = 'shiftpay.v1';
 
 const MONTHS = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень',
@@ -647,9 +647,14 @@ function renderTracker() {
       return `<span class="chip static">${label} · ${dur}${b.end_ts || !b.start_ts ? ` <button class="x" data-action="active-del-break" data-i="${i}" aria-label="Прибрати">✕</button>` : ''}</span>`;
     }).join('');
     timerHTML = `
-      <div class="timer-status" id="t-status">${brk ? '🍽 На обіді' : '● Зміна триває'} · з ${hhmm(new Date(a.start_ts))}</div>
-      <div class="timer-big" id="t-paid">00:00:00</div>
-      <div class="timer-sub">оплачуваний час</div>
+      <div class="timer-status" id="t-status">${brk
+        ? `🍽 На обіді з ${hhmm(new Date(a.breaks[a.breaks.length - 1].start_ts))} <span class="muted" style="font-weight:500">· зміна з ${hhmm(new Date(a.start_ts))}</span>`
+        : `● Зміна триває · з ${hhmm(new Date(a.start_ts))}`}</div>
+      ${brk ? `<div style="margin:10px auto 2px;padding:8px 14px;border-radius:12px;background:rgba(240,181,74,.14);color:var(--yellow);display:inline-flex;align-items:baseline;gap:10px">
+        <span style="font-size:13px;font-weight:600">Обід триває</span>
+        <b id="t-break-now" style="font-size:26px;font-variant-numeric:tabular-nums">00:00</b></div>` : ''}
+      <div class="timer-big" id="t-paid" ${brk ? 'style="opacity:.55"' : ''}>00:00:00</div>
+      <div class="timer-sub">${brk ? 'оплачуваний час (на паузі)' : 'оплачуваний час'}</div>
       <div class="timer-stats">
         <div><span>Обід</span><b id="t-break">0:00</b></div>
         <div><span>Заробіток</span><b id="t-earn">0</b></div>
@@ -715,6 +720,11 @@ function tickTimer() {
   const x = activeStats(a, now);
   el.textContent = fmtClock(x.paidMs);
   $('#t-break').textContent = fmtClockShort(x.brMs);
+  const bn = document.getElementById('t-break-now');
+  if (bn && onBreak(a)) {
+    const ms = Math.max(0, now - a.breaks[a.breaks.length - 1].start_ts);
+    bn.textContent = ms >= 3600000 ? fmtClock(ms) : pad(Math.floor(ms / 60000)) + ':' + pad(Math.floor(ms / 1000) % 60);
+  }
   $('#t-earn').textContent = money(x.earn);
   const otEl = $('#t-ot');
   if (x.otMs > 0) { otEl.textContent = '+' + fmtClockShort(x.otMs); otEl.classList.add('ot-on'); el.classList.add('ot-on'); }

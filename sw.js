@@ -3,7 +3,7 @@
  * інакше телефони продовжать показувати стару версію.
  * Усі шляхи відносні — працює в підпапці GitHub Pages (https://user.github.io/repo/).
  */
-const CACHE_VERSION = 'shiftpay-v1.1.0';
+const CACHE_VERSION = 'shiftpay-v1.1.1';
 const ASSETS = [
   './',
   './index.html',
