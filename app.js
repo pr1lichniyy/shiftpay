@@ -8,7 +8,7 @@
  * так не накопичуються похибки float.
  */
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const STORAGE_KEY = 'shiftpay.v1';
 
 const MONTHS = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень',
@@ -251,7 +251,7 @@ function defaultSettings() {
     last_pull_ts: 0, last_sync_at: '',
   };
 }
-function emptyState() { return { version: 1, shifts: [], payments: [], settings: defaultSettings(), active: null }; }
+function emptyState() { return { version: 1, shifts: [], payments: [], settings: defaultSettings(), active: null, active_updated_at: '', active_pending: false }; }
 
 function normalizeState(d) {
   const base = emptyState();
@@ -266,6 +266,8 @@ function normalizeState(d) {
     payments: Array.isArray(d.payments) ? d.payments.filter((x) => x && x.id) : [],
     settings: st,
     active: d.active && d.active.start_ts ? d.active : null,
+    active_updated_at: d.active_updated_at || '',
+    active_pending: !!d.active_pending,
   };
 }
 function loadState() {
@@ -368,7 +370,7 @@ function activeStats(a, now) {
 }
 function startShift() {
   S.active = { start_ts: Date.now(), breaks: [], ot_full: false };
-  persist(); renderTracker();
+  activeChanged(); renderTracker();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
 function toggleBreak() {
@@ -376,7 +378,7 @@ function toggleBreak() {
   const now = Date.now();
   if (onBreak(a)) a.breaks[a.breaks.length - 1].end_ts = now;
   else a.breaks.push({ start_ts: now, end_ts: null });
-  persist(); renderTracker();
+  activeChanged(); renderTracker();
 }
 function finishShift() {
   const a = S.active; if (!a) return;
@@ -399,7 +401,9 @@ function finishShift() {
     return { start: '', end: '', duration_min: Math.round(num(b.duration_min)), paid: false };
   }).filter((b) => b.duration_min > 0);
   S.active = null;
+  S.active_updated_at = nowISO(); S.active_pending = true;
   upsertShift(s);
+  scheduleSync(600);
   renderTracker();
   toast('Зміну збережено: ' + fmtHM(s.regular_minutes + s.overtime_minutes), 'Редагувати', () => openShiftForm(s));
 }
@@ -455,10 +459,17 @@ function mergeRemote(arr, remote) {
 function pendingCount() {
   return S.shifts.filter((x) => x.sync_status === 'pending').length + S.payments.filter((x) => x.sync_status === 'pending').length;
 }
-function scheduleSync() {
+/** Активна зміна змінилася: позначити для відправки на інші пристрої. */
+function activeChanged() {
+  S.active_updated_at = nowISO();
+  S.active_pending = true;
+  persist();
+  scheduleSync(600);
+}
+function scheduleSync(delay) {
   clearTimeout(syncTimer);
   if (!S.settings.gas_url) return;
-  syncTimer = setTimeout(() => syncNow(false), 2500);
+  syncTimer = setTimeout(() => syncNow(false), delay ?? 2500);
 }
 async function syncNow(manual) {
   const st = S.settings;
@@ -469,6 +480,7 @@ async function syncNow(manual) {
 
   const pendS = S.shifts.filter((x) => x.sync_status === 'pending');
   const pendP = S.payments.filter((x) => x.sync_status === 'pending');
+  const sentActiveTs = S.active_pending ? S.active_updated_at : null;
   const sent = new Map();
   pendS.concat(pendP).forEach((x) => sent.set(x.id, x.updated_at));
 
@@ -480,6 +492,8 @@ async function syncNow(manual) {
         token: st.gas_token,
         push: { Shifts: pendS.map(shiftToRow), Payments: pendP.map(payToRow) },
         pull: true, since: st.last_pull_ts || 0,
+        want_active: true,
+        active_push: sentActiveTs ? { value: S.active, updated_at: sentActiveTs } : undefined,
       }),
       redirect: 'follow',
     });
@@ -501,6 +515,17 @@ async function syncNow(manual) {
     const data = j.data || {}, conf = j.conflicts || {};
     [].concat(data.Shifts || [], conf.Shifts || []).forEach((r) => r && r.id && mergeRemote(S.shifts, rowToShift(r)));
     [].concat(data.Payments || [], conf.Payments || []).forEach((r) => r && r.id && mergeRemote(S.payments, rowToPay(r)));
+
+    // активна зміна (живий таймер між пристроями)
+    if (j.active) {
+      if (j.active_accepted && S.active_updated_at === sentActiveTs) S.active_pending = false;
+      const ra = j.active;
+      if (ra.updated_at && ra.updated_at > (S.active_updated_at || '')) {
+        S.active = ra.value && ra.value.start_ts ? ra.value : null;
+        S.active_updated_at = ra.updated_at;
+        S.active_pending = false;
+      }
+    }
 
     st.last_pull_ts = j.server_ts || st.last_pull_ts;
     st.last_sync_at = nowISO();
@@ -1239,6 +1264,7 @@ function restoreFromFile(file) {
     try {
       const d = JSON.parse(reader.result);
       if (!d || !Array.isArray(d.shifts)) throw new Error('це не резервна копія ShiftPay');
+      if (d.import_mode === 'merge') { mergeImport(d); return; }
       if (!confirm(`Відновити ${d.shifts.length} змін із копії? Поточні локальні дані буде замінено.`)) return;
       const keep = { gas_url: S.settings.gas_url, gas_token: S.settings.gas_token };
       S = normalizeState(d);
@@ -1253,6 +1279,26 @@ function restoreFromFile(file) {
   reader.readAsText(file);
 }
 
+/** Імпорт-доповнення (напр. перенесення з Supershift): додає зміни, не чіпаючи налаштування й активну зміну. */
+function mergeImport(d) {
+  const existing = new Set(S.shifts.map((x) => x.id));
+  const fresh = d.shifts.filter((x) => x && x.id && x.date && !existing.has(x.id));
+  if (!fresh.length) { toast('Усі зміни з цього файлу вже є в застосунку'); return; }
+  const dates = fresh.map((x) => x.date).sort();
+  if (!confirm(`Додати ${fresh.length} записів (${fmtDateShort(dates[0])}.${dates[0].slice(0, 4)} – ${fmtDateShort(dates[dates.length - 1])}.${dates[dates.length - 1].slice(0, 4)})?\nПоточні зміни й налаштування залишаться без змін.`)) return;
+  fresh.forEach((x) => {
+    const s = Object.assign(newShift(x.date), x);
+    if (x.hourly_rate == null) { s.hourly_rate = rateForDate(x.date); s.rate_override = false; }
+    if (x.overtime_multiplier == null) s.overtime_multiplier = num(S.settings.overtime_multiplier);
+    if (!Array.isArray(s.breaks)) s.breaks = [];
+    s.is_deleted = false;
+    applyCalc(s); touch(s);
+    S.shifts.push(s);
+  });
+  commit(); renderCurrent();
+  toast(`Додано записів: ${fresh.length}`);
+}
+
 /* ====================================================================
  *  ОБРОБНИКИ ПОДІЙ
  * ==================================================================== */
@@ -1265,17 +1311,17 @@ const ACTIONS = {
   'start-shift': () => startShift(),
   'toggle-break': () => toggleBreak(),
   'finish-shift': () => finishShift(),
-  'active-add-break': (el) => { S.active.breaks.push({ duration_min: num(el.dataset.min) }); persist(); renderTracker(); },
-  'active-del-break': (el) => { S.active.breaks.splice(+el.dataset.i, 1); persist(); renderTracker(); },
-  'active-ot-full': (el) => { S.active.ot_full = el.checked; persist(); tickTimer(); },
+  'active-add-break': (el) => { S.active.breaks.push({ duration_min: num(el.dataset.min) }); activeChanged(); renderTracker(); },
+  'active-del-break': (el) => { S.active.breaks.splice(+el.dataset.i, 1); activeChanged(); renderTracker(); },
+  'active-ot-full': (el) => { S.active.ot_full = el.checked; activeChanged(); tickTimer(); },
   'active-fix-start': () => {
     const t = toMin($('#fix-start').value); if (t == null) return;
     const d = new Date(S.active.start_ts);
     d.setHours(Math.floor(t / 60), t % 60, 0, 0);
     if (d.getTime() > Date.now()) d.setDate(d.getDate() - 1);
-    S.active.start_ts = d.getTime(); persist(); renderTracker(); toast('Час початку змінено на ' + hhmm(d));
+    S.active.start_ts = d.getTime(); activeChanged(); renderTracker(); toast('Час початку змінено на ' + hhmm(d));
   },
-  'active-cancel': () => { if (confirm('Скасувати активну зміну без збереження?')) { S.active = null; persist(); renderTracker(); } },
+  'active-cancel': () => { if (confirm('Скасувати активну зміну без збереження?')) { S.active = null; activeChanged(); renderTracker(); } },
   'confirm-planned': (el, e) => {
     e.stopPropagation();
     const s = S.shifts.find((x) => x.id === el.dataset.id); if (!s) return;
@@ -1462,9 +1508,15 @@ function registerSW() {
 
 function boot() {
   S = loadState();
+  // зміна, запущена ще до версії 1.1.0, — одразу поділитися нею з іншими пристроями
+  if (S.active && !S.active_updated_at) { S.active_updated_at = nowISO(); S.active_pending = true; persist(); }
   bindEvents();
   setTab(location.hash.slice(1) || 'tracker');
   setInterval(tickTimer, 1000);
+  // автооновлення: раз на хвилину, поки застосунок відкритий і видимий
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && navigator.onLine && S.settings.gas_url && $('#modal').hidden) syncNow(false);
+  }, 60000);
   registerSW();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if (S.settings.gas_url) setTimeout(() => syncNow(false), 800);
